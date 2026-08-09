@@ -46,12 +46,6 @@ function embeddedSuno(apiType, stored) {
 const Config = {
   get() {
     const c = Store.get("musicConfig", null);
-    /* Eski kayıtlı webhook modu artık varsayılan değil:
-     * bir kez sunoapi.org moduna taşı (Ayarlar'dan tekrar değiştirilebilir) */
-    if (c && c.mode === "n8n") {
-      c.mode = "suno";
-      Store.set("musicConfig", c);
-    }
     const s = c || {};
     const sunoEmb = embeddedSuno(s.suno && s.suno.apiType, s.suno || {});
     const n8nWebhook = (EMBEDDED_N8N && EMBEDDED_N8N.webhookUrl) || (s.n8n && s.n8n.webhookUrl) || "";
