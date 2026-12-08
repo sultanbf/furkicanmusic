@@ -22,14 +22,14 @@ const DEFAULT_CONFIG = {
   n8n: {
     webhookUrl: "",
     proxyUrl: "",
-    model: "V5_5",
+    model: "V6",
   },
   suno: {
     apiType: "sunoapi", // sunoapi | sunor | songapi | apiframe | gcui
     baseUrl: "",
     apiKey: "",
     backendUrl: "http://localhost:3000", // proxy sunucusu (CORS engelini aşar)
-    model: "V4_5",
+    model: "V6",
   },
 };
 
@@ -483,37 +483,53 @@ async function sunoGetVideoTask(videoTaskId) {
   }
 }
 
-/* ── n8n entegrasyonu ───────────────────── */
+/* ── n8n entegrasyonu (Unified workflow) ───────────────────── */
 async function n8nSend(payload) {
   const c = Config.get();
+  const webhookUrl = (c.n8n.webhookUrl || "").trim().replace(/\/$/, "");
+  
+  console.log("[n8nSend] Config:", { mode: c.mode, webhookUrl: c.n8n.webhookUrl, proxyUrl: c.n8n.proxyUrl });
+  console.log("[n8nSend] Payload:", payload);
+  console.log("[n8nSend] Final webhookUrl:", webhookUrl);
+  
+  if (!webhookUrl) {
+    throw new Error("n8n webhook URL yapılandırılmamış. Ayarlar sayfasından kontrol edin.");
+  }
+
   const proxy = (c.n8n.proxyUrl || "").trim().replace(/\/$/, "");
   let res;
   try {
     if (proxy) {
+      // Proxy üzerinden: _webhookUrl parametresiyle hedef URL'i gönder
+      console.log("[n8nSend] Using proxy:", proxy);
       res = await fetch(proxy, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ _webhookUrl: c.n8n.webhookUrl, ...payload }),
+        body: JSON.stringify({ _webhookUrl: webhookUrl, ...payload }),
       });
     } else {
-      res = await fetch("/api/n8n", {
+      // Doğrudan webhook'a POST (CORS izin verilmişse çalışır)
+      console.log("[n8nSend] Direct fetch to:", webhookUrl);
+      res = await fetch(webhookUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ _webhookUrl: c.n8n.webhookUrl, ...payload }),
+        body: JSON.stringify(payload),
       });
     }
   } catch (e) {
+    console.error("[n8nSend] Fetch error:", e);
     throw new Error(
-      "Webhook'a ulaşılamadı. Kontrol edin: 1) n8n proxy sunucusu çalışıyor mu? " +
-      "(server klasöründe: npm start). 2) Ayarlar'daki webhook URL doğru mu? 3) n8n Webhook " +
-      "node'unda Options → Allowed Origins (CORS) kısmına * yazın ve workflow'u Save + Active yapın."
+      "Webhook'a ulaşılamadı: " + e.message + ". " +
+      "Kontrol edin: 1) n8n çalışıyor mu? 2) Webhook URL doğru mu? 3) CORS: Allowed Origins = *"
     );
   }
+  console.log("[n8nSend] Response status:", res.status, res.statusText);
   if (!res.ok) {
     let detail = "";
     try {
       const j = await res.json();
-      detail = j.error || "";
+      detail = j.error || j.message || "";
+      console.log("[n8nSend] Error response:", j);
     } catch {}
     throw new Error(`n8n webhook hatası (${res.status})${detail ? ": " + detail : ""}`);
   }
@@ -623,9 +639,7 @@ async function startGeneration(payload, callbacks) {
           imageUrl: "",
           title: payload.songTitle || "Şarkı",
           tags: payload.style || "",
-          note: isVideo
-            ? "Videolu şarkı hazır! Ayrıca Google Drive, YouTube ve Instagram'a yüklendi."
-            : "Şarkı hazır! Ayrıca Google Drive'a yüklendi.",
+          isVideo,
         });
         return;
       }
@@ -648,12 +662,14 @@ async function startGeneration(payload, callbacks) {
           track: r,
           tracks: r.tracks || (audio || video ? [r] : []),
         });
+      } else if (r && r.status === "error") {
+        onError(r.message || "n8n hatası: " + JSON.stringify(r).slice(0, 200));
       } else {
         onDone({
           id: taskId,
           provider: "n8n",
           status: "submitted",
-          message: "n8n akışına gönderildi. Şarkı üretilip Google Drive'a yükleniyor; tamamlandığında video (varsa) buraya dönecek.",
+          message: "İşlem kuyrukta. Lütfen bekleyin...",
         });
       }
       return;
@@ -672,29 +688,22 @@ async function startGeneration(payload, callbacks) {
         const st = await sunoGetTask(taskId);
         const d = st.data || st;
         const dataObj = d && typeof d === "object" ? d : {};
-        const state = (dataObj.state || dataObj.status || "pending").toLowerCase();
-        const out = dataObj.output && typeof dataObj.output === "object" ? dataObj.output : {};
+        // New API response format: data.status, data.response.data[]
+        const state = (dataObj.status || dataObj.state || "pending").toLowerCase();
         const resp = dataObj.response && typeof dataObj.response === "object" ? dataObj.response : {};
-        const tracksArr =
-          dataObj.tracks ||
+        // New format: response.data array with audio_url, image_url, title, tags, id
+        const responseData = Array.isArray(resp.data) ? resp.data : 
+          (Array.isArray(resp.sunoData) ? resp.sunoData : 
+          (dataObj.tracks || 
           (Array.isArray(dataObj.data) ? dataObj.data : []) ||
-          (dataObj.data && dataObj.data.tracks ? dataObj.data.tracks : []) ||
-          (resp && resp.sunoData ? resp.sunoData : []) ||
-          dataObj.sunoData ||
-          (Array.isArray(dataObj.output) ? dataObj.output : []) ||
-          (Array.isArray(out.result) ? out.result : []) ||
-          [];
-        const tracks = tracksArr;
+          (dataObj.data && Array.isArray(dataObj.data.tracks) ? dataObj.data.tracks : []) ||
+          []));
+        const tracks = responseData;
         const first = tracks[0] || {};
-        const audioUrl =
-          first.audio_url ||
-          first.audioUrl ||
-          first.url ||
-          dataObj.audio_url ||
-          dataObj.audioUrl ||
-          (dataObj.data && (dataObj.data.audio_url || dataObj.data.audioUrl)) ||
-          out.audio_url ||
-          out.audioUrl;
+        // New field names: audio_url, image_url
+        const audioUrl = first.audio_url || first.audioUrl || first.url;
+        const imageUrl = first.image_url || first.imageUrl;
+        
         if (state !== lastState) {
           lastState = state;
           onProgress(state);
@@ -711,13 +720,7 @@ async function startGeneration(payload, callbacks) {
           console.log("[video] toggle:", payload.video, "->", generateVideo);
           if (generateVideo) {
             onProgress("video");
-            const audioId =
-              first.id ||
-              (Array.isArray(dataObj.data) ? dataObj.data[0]?.id : "") ||
-              (dataObj.data && dataObj.data.tracks ? dataObj.data.tracks[0]?.id : "") ||
-              (resp && resp.sunoData ? resp.sunoData[0]?.id : "") ||
-              tracks[0]?.id ||
-              "";
+            const audioId = first.id;
             if (!audioId) {
               onError("Video üretimi için parça ID bulunamadı: " + JSON.stringify(d).slice(0, 300));
               return;
@@ -755,9 +758,9 @@ async function startGeneration(payload, callbacks) {
             audioUrl: finalAudioUrl,
             videoUrl,
             isVideo,
-            imageUrl: first.image_url || first.imageUrl || (dataObj.data && (dataObj.data.image_url || dataObj.data.imageUrl)) || out.image_url || out.imageUrl || dataObj.image_url || "",
-            title: first.title || (dataObj.data && dataObj.data.title) || out.title || payload.title || "Şarkı",
-            tags: first.tags || (dataObj.data && dataObj.data.tags) || out.tags || payload.style || "",
+            imageUrl: imageUrl || "",
+            title: first.title || dataObj.title || payload.title || "Şarkı",
+            tags: first.tags || dataObj.tags || payload.style || "",
           });
           return;
         }

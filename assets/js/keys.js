@@ -35,6 +35,6 @@ const EMBEDDED_KEYS = {
 /* n8n modu için gömülü webhook adresi (Ayarlar'da dolu alan yok).
    Boşsa otomatik olarak varsayılan n8n webhook'u kullanılır. */
 const EMBEDDED_N8N = {
-  webhookUrl: "https://n8n.furkican.com.tr/webhook/7e060783-665c-47f8-9fd1-823ee5b1b73f",
+  webhookUrl: "https://n8n.furkican.com.tr/webhook/music-generate",
   proxyUrl: "http://localhost:3000/api/n8n",
 };
