@@ -195,7 +195,7 @@
       const stepVideo = $("step-video");
       stepVideo.classList.toggle("hidden", !currentVideoRequested);
 
-      const genStates = ["generating", "text_success", "audio_success", "first_success", "processing", "working", "running", "producing", "create_success", "audio", "mp3"];
+      const genStates = ["generating", "text_success", "audio_success", "first_success", "processing", "working", "running", "producing", "create_success", "audio", "mp3", "text", "first", "pending"];
       const doneStates = ["success", "succeeded", "complete", "completed", "done", "finished", "successflag"];
       let activeSteps;
       if (doneStates.includes(state)) {
@@ -311,6 +311,7 @@
           video,
           vokalCinsiyet: genderLabel,
           gender: genderLabel,
+          model: "V6",
         };
 
         currentVideoRequested = !!video;
@@ -330,6 +331,8 @@
             const msgMap = {
               submitted: "Gönderildi, bekleyin...",
               pending: "Kuyrukta bekleniyor...",
+              text: "AI sözleri yazıyor...",
+              first: "İlk parça hazırlanıyor...",
               generating: "AI notaları ve sözleri besteliyor, lütfen bekleyin.",
               text_success: "AI besteliyor... (sözler hazır)",
               audio_success: "AI besteliyor... (müzik hazırlanıyor)",
